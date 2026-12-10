@@ -11,6 +11,9 @@ from pathlib import Path
 import sqlite3
 import math
 import sys
+
+# MARKETVECTOR_TLT_VERIFIED_EMPTY_RESEARCH
+from tlt_empty_research import verified_empty_metadata
 from collections import defaultdict
 
 SOURCE_CONTEXT_TABLE = 'mv_tlt_research_stock_context'
@@ -245,9 +248,12 @@ def export(source_path,cloud_path):
     with closing(sqlite3.connect(dst.as_uri()+'?mode=ro',uri=True)) as cloud:
         if not present(cloud,RESEARCH_TABLE):raise RuntimeError('Research watch table missing; run tlt_research_export.py first')
         symbols={str(r[0]).strip().upper() for r in cloud.execute('SELECT symbol FROM '+ident(RESEARCH_TABLE))}
-    if not symbols:raise RuntimeError('Research watch table is empty; refusing to publish empty context')
-    with closing(sqlite3.connect(src.as_uri()+'?mode=ro',uri=True)) as master:
-        records=collect(master,symbols)
+        if not symbols and not verified_empty_metadata(cloud):
+            raise RuntimeError('Empty TLT research watch lacks a verified export reason')
+    records=[]
+    if symbols:
+        with closing(sqlite3.connect(src.as_uri()+'?mode=ro',uri=True)) as master:
+            records=collect(master,symbols)
     with closing(sqlite3.connect(dst)) as cloud:
         try:
             cloud.execute('BEGIN IMMEDIATE')
@@ -265,7 +271,7 @@ def export(source_path,cloud_path):
             cloud.commit()
         except Exception:
             cloud.rollback();raise
-    return dict(candidates=len(symbols),context=n,prices=sum(d['latest_close'] is not None for d in records),analyst_targets=sum(d['target_12m_high'] is not None for d in records),date=records[0]['exported_at_utc'])
+    return dict(candidates=len(symbols),context=n,prices=sum(d['latest_close'] is not None for d in records),analyst_targets=sum(d['target_12m_high'] is not None for d in records),date=records[0]['exported_at_utc'] if records else None)
 
 
 if __name__=='__main__':

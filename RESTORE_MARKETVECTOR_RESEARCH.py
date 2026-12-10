@@ -368,9 +368,21 @@ def inspect(root:Path, strict_data=False, verbose=True):
     if strict_data:
         for name,count in data.items():
             if count is None:missing.append(f'Cloud DB missing research table {name}')
-        for name in ('mv_tlt_positive_research_watch','mv_tbt_positive_research_watch'):
-            if data.get(name) == 0:
-                missing.append(f'Cloud DB research table {name} is empty')
+        # MARKETVECTOR_TLT_VERIFIED_EMPTY_RESEARCH
+        if data.get('mv_tlt_positive_research_watch') == 0:
+            from VERIFY_TLT_RESEARCH_CONTEXT import validate
+
+            try:
+                result = validate(cloud / 'data' / 'actionable_cloud.sqlite')
+                if not result.get('verified_empty'):
+                    missing.append('Empty TLT Research Watch lacks a verified export reason')
+            except (RuntimeError, OSError, ValueError, sqlite3.Error) as err:
+                missing.append(f'Empty TLT Research Watch failed verification: {err}')
+            else:
+                if result.get('verified_empty') and verbose:
+                    print('TLT Research Watch: verified empty for the current relationship week')
+        if data.get('mv_tbt_positive_research_watch') == 0:
+            missing.append('Cloud DB research table mv_tbt_positive_research_watch is empty')
     if verbose:
         if missing:
             print('\nRESEARCH RESTORE: NOT READY')

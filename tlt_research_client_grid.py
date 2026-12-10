@@ -7,6 +7,10 @@ from __future__ import annotations
 
 from pathlib import Path
 import sqlite3
+
+# MARKETVECTOR_TLT_VERIFIED_EMPTY_RESEARCH
+import json
+from tlt_empty_research import REASON
 import pandas as pd
 import streamlit as st
 
@@ -143,7 +147,11 @@ def render_research_grid(db_path,timeframe,filter_state,standalone=False):
             st.warning('Research export is over seven days old. Refresh data before interpretation.')
     except Exception:pass
     if research.empty:
-        st.warning('Research export is empty. Do not treat this as evidence of zero followers.')
+        stats = json.loads(meta.get('stats_json') or '{}')
+        if stats.get('empty_reason') == REASON:
+            st.info('No sectors met the TLT research thresholds for the current relationship week.')
+        else:
+            st.warning('The TLT research export is empty and its status is unverified.')
         return
     rows=make_rows(research,context,gate)
     qualified=int(rows['_research_status'].eq('QUALIFIED').sum())

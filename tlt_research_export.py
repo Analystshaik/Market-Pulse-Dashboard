@@ -15,6 +15,9 @@ import re
 import sqlite3
 import sys
 
+# MARKETVECTOR_TLT_VERIFIED_EMPTY_RESEARCH
+from tlt_empty_research import validate_empty_universe
+
 SECTOR_NAMES = {
     'XLC':'Communication Services','XLY':'Consumer Discretionary',
     'XLP':'Consumer Staples','XLE':'Energy','XLF':'Financials',
@@ -89,7 +92,7 @@ def read_universe(con):
     table='mv_tlt_stock_universe_current'
     if not exists(con,table):raise RuntimeError(f'Missing {table}; run run_analysis.py first')
     records=rows(con,table)
-    if not records:raise RuntimeError('TLT current universe has zero records')
+    if not records:return {}
     universe=defaultdict(set)
     unmapped=[]
     for item in records:
@@ -145,6 +148,8 @@ def config_values(project):
     if file.exists():
         raw=json.loads(file.read_text(encoding='utf-8-sig'))
         a=raw.get('analysis',{})
+        for key in ('min_relationship_score', 'min_corr_52w'):
+            cfg[key] = a.get(key)
         cfg.update(min_score=float(a.get('daily_min_score',cfg['min_score'])),
                    min_hit_rate=float(a.get('daily_min_hit_rate',cfg['min_hit_rate'])),
                    min_samples=int(a.get('daily_min_samples',cfg['min_samples'])),
@@ -227,11 +232,16 @@ def export(source_path,cloud_path,config=None):
     cfg=dict(DEFAULT,**(config or {}))
     with closing(sqlite3.connect(src.as_uri()+'?mode=ro',uri=True)) as con:
         universe=read_universe(con)
-        lags, stats=best_lags(con,universe)
         meta=find_meta(con)
-        rows_out=collect_rows(universe,lags,cfg,snapshot_tickers(con,'daily'),snapshot_tickers(con,'weekly'))
+        if universe:
+            lags, stats=best_lags(con,universe)
+            rows_out=collect_rows(universe,lags,cfg,snapshot_tickers(con,'daily'),snapshot_tickers(con,'weekly'))
+        else:
+            stats=validate_empty_universe(con,cfg)
+            rows_out=[]
+            print('TLT research: zero ETFs qualify for the current relationship week', stats)
     if len(rows_out)!=len(universe):raise RuntimeError('Universe export incomplete')
-    if not any(r['research_status']=='QUALIFIED' for r in rows_out):raise RuntimeError('Zero qualified TLT research rows. Check source inputs; cloud DB not modified')
+    if universe and not any(r['research_status']=='QUALIFIED' for r in rows_out):raise RuntimeError('Zero qualified TLT research rows. Check source inputs; cloud DB not modified')
     stamp=datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     for row in rows_out:row['exported_at_utc']=stamp
     with closing(sqlite3.connect(dst)) as con:
@@ -249,9 +259,10 @@ def export(source_path,cloud_path,config=None):
                 universe_count INTEGER,qualified_count INTEGER,exported_at_utc TEXT,
                 config_json TEXT,stats_json TEXT)''')
             con.execute('DELETE FROM '+qi(WATCH))
-            columns=list(rows_out[0])
-            sql='INSERT INTO '+qi(WATCH)+' ('+','.join(map(qi,columns))+') VALUES ('+','.join(':'+k for k in columns)+')'
-            con.executemany(sql,rows_out)
+            if rows_out:
+                columns=list(rows_out[0])
+                sql='INSERT INTO '+qi(WATCH)+' ('+','.join(map(qi,columns))+') VALUES ('+','.join(':'+k for k in columns)+')'
+                con.executemany(sql,rows_out)
             con.execute('DELETE FROM '+qi(META))
             con.execute('''INSERT INTO mv_tlt_research_export_meta
                 (id,gate,weekly_status,master_direction,master_date,asof,universe_count,qualified_count,exported_at_utc,config_json,stats_json)
